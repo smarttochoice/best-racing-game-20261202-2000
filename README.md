@@ -1,6 +1,8 @@
 # Ember Coast GP
 
-[![make.fun](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun)
+[![make.fun](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![rank](https://make.fun/badge/best-racing-game-20261202-2000/smarttochoice/best-racing-game-20261202-2000/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+[![reward](https://make.fun/badge/best-racing-game-20261202-2000/smarttochoice/best-racing-game-20261202-2000/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
 
 A top-down 2D sunset circuit racer. Drive the ember-orange #1 car around a
 closed coastal loop at golden hour: brake early for the eastern hairpin,
