@@ -1,115 +1,148 @@
-// Synthesized sound, no audio assets: an engine hum that follows speed, a
-// filtered-noise skid, countdown beeps and a finish fanfare. Silent until the
-// first user gesture (browsers require it); screenshot mode never starts it.
-export function makeAudio() {
-  const audio = { ctx: null, muted: false, engine: null, engineGain: null, skid: null, skidGain: null };
-  let started = false;
+// audio.js — Ember Coast GP sound: fully synthesised WebAudio, no audio files.
+// Engine hum follows speed, tyres hiss while drifting, waves wash underneath.
 
-  function ensure() {
-    if (started || audio.muted) return;
+export class EmberAudio {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+    this.engineOsc = null;
+    this.engineOsc2 = null;
+    this.engineFilter = null;
+    this.engineGain = null;
+    this.skidGain = null;
+    this.muted = false;
+    this.started = false;
+  }
+
+  // Must be called from a user gesture at least once.
+  ensure() {
+    if (this.started) {
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      return;
+    }
     try {
-      const Ctx = window.AudioContext || window.webkitAudioContext;
-      audio.ctx = new Ctx();
-      started = true;
-      // Engine: two detuned saws through a lowpass, pitch follows speed.
-      audio.engine = audio.ctx.createOscillator();
-      audio.engine.type = 'sawtooth';
-      audio.engine.frequency.value = 55;
-      const engine2 = audio.ctx.createOscillator();
-      engine2.type = 'sawtooth';
-      engine2.frequency.value = 58;
-      const filter = audio.ctx.createBiquadFilter();
-      filter.type = 'lowpass';
-      filter.frequency.value = 900;
-      audio.engineGain = audio.ctx.createGain();
-      audio.engineGain.gain.value = 0;
-      audio.engine.connect(filter);
-      engine2.connect(filter);
-      filter.connect(audio.engineGain);
-      audio.engineGain.connect(audio.ctx.destination);
-      audio.engine.start();
-      engine2.start();
-      audio.engine2 = engine2;
-      audio.filter = filter;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = this.muted ? 0 : 0.5;
+      this.master.connect(this.ctx.destination);
+
+      // Engine: detuned saws through a lowpass that opens with speed.
+      this.engineFilter = this.ctx.createBiquadFilter();
+      this.engineFilter.type = 'lowpass';
+      this.engineFilter.frequency.value = 420;
+      this.engineFilter.Q.value = 2.5;
+      this.engineGain = this.ctx.createGain();
+      this.engineGain.gain.value = 0;
+      this.engineOsc = this.ctx.createOscillator();
+      this.engineOsc.type = 'sawtooth';
+      this.engineOsc.frequency.value = 62;
+      this.engineOsc2 = this.ctx.createOscillator();
+      this.engineOsc2.type = 'square';
+      this.engineOsc2.frequency.value = 31;
+      const osc2Gain = this.ctx.createGain();
+      osc2Gain.gain.value = 0.4;
+      this.engineOsc.connect(this.engineFilter);
+      this.engineOsc2.connect(osc2Gain);
+      osc2Gain.connect(this.engineFilter);
+      this.engineFilter.connect(this.engineGain);
+      this.engineGain.connect(this.master);
+      this.engineOsc.start();
+      this.engineOsc2.start();
+
       // Skid: looped noise through a bandpass.
-      const len = audio.ctx.sampleRate;
-      const buffer = audio.ctx.createBuffer(1, len, audio.ctx.sampleRate);
-      const data = buffer.getChannelData(0);
-      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
-      audio.skid = audio.ctx.createBufferSource();
-      audio.skid.buffer = buffer;
-      audio.skid.loop = true;
-      const band = audio.ctx.createBiquadFilter();
-      band.type = 'bandpass';
-      band.frequency.value = 900;
-      band.Q.value = 1.2;
-      audio.skidGain = audio.ctx.createGain();
-      audio.skidGain.gain.value = 0;
-      audio.skid.connect(band);
-      band.connect(audio.skidGain);
-      audio.skidGain.connect(audio.ctx.destination);
-      audio.skid.start();
-    } catch {
-      audio.ctx = null;
+      const noiseLen = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < noiseLen; i++) data[i] = Math.random() * 2 - 1;
+      const skidSrc = this.ctx.createBufferSource();
+      skidSrc.buffer = buf;
+      skidSrc.loop = true;
+      const skidFilter = this.ctx.createBiquadFilter();
+      skidFilter.type = 'bandpass';
+      skidFilter.frequency.value = 950;
+      skidFilter.Q.value = 0.8;
+      this.skidGain = this.ctx.createGain();
+      this.skidGain.gain.value = 0;
+      skidSrc.connect(skidFilter);
+      skidFilter.connect(this.skidGain);
+      this.skidGain.connect(this.master);
+      skidSrc.start();
+
+      // Waves: slow-breathing lowpassed noise, the coast at dusk.
+      const waveSrc = this.ctx.createBufferSource();
+      waveSrc.buffer = buf;
+      waveSrc.loop = true;
+      waveSrc.playbackRate.value = 0.4;
+      const waveFilter = this.ctx.createBiquadFilter();
+      waveFilter.type = 'lowpass';
+      waveFilter.frequency.value = 320;
+      const waveGain = this.ctx.createGain();
+      waveGain.gain.value = 0.05;
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 0.09;
+      const lfoGain = this.ctx.createGain();
+      lfoGain.gain.value = 0.03;
+      lfo.connect(lfoGain);
+      lfoGain.connect(waveGain.gain);
+      waveSrc.connect(waveFilter);
+      waveFilter.connect(waveGain);
+      waveGain.connect(this.master);
+      waveSrc.start();
+      lfo.start();
+
+      this.started = true;
+    } catch (e) {
+      this.ctx = null;
     }
   }
 
-  function beep(freq, when, dur, vol) {
-    if (!audio.ctx) return;
-    const osc = audio.ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.value = freq;
-    const gain = audio.ctx.createGain();
-    gain.gain.setValueAtTime(0, audio.ctx.currentTime + when);
-    gain.gain.linearRampToValueAtTime(vol, audio.ctx.currentTime + when + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, audio.ctx.currentTime + when + dur);
-    osc.connect(gain);
-    gain.connect(audio.ctx.destination);
-    osc.start(audio.ctx.currentTime + when);
-    osc.stop(audio.ctx.currentTime + when + dur + 0.05);
+  // Called every frame while racing. speedNorm 0..1, drifting bool.
+  update(speedNorm, drifting, racing) {
+    if (!this.started || !this.ctx) return;
+    const t = this.ctx.currentTime;
+    const f = 58 + speedNorm * 235 + (drifting ? 26 : 0);
+    this.engineOsc.frequency.setTargetAtTime(f, t, 0.06);
+    this.engineOsc2.frequency.setTargetAtTime(f / 2, t, 0.06);
+    this.engineFilter.frequency.setTargetAtTime(380 + speedNorm * 1500, t, 0.08);
+    this.engineGain.gain.setTargetAtTime(racing ? 0.055 + speedNorm * 0.075 : 0.02, t, 0.1);
+    this.skidGain.gain.setTargetAtTime(drifting ? 0.12 : 0, t, 0.05);
   }
 
-  return {
-    /** Call from any user gesture; safe to call every frame. */
-    unlock() { ensure(); if (audio.ctx && audio.ctx.state === 'suspended') audio.ctx.resume(); },
-    toggleMute() {
-      audio.muted = !audio.muted;
-      if (audio.muted && audio.engineGain) audio.engineGain.gain.value = 0;
-      return audio.muted;
-    },
-    /** Per-frame: speed in km/h, 0..1 skid amount. */
-    update(speedKmh, skidding, racing) {
-      if (!audio.ctx || audio.muted) return;
-      const target = racing ? 0.05 + (speedKmh / 300) * 0.06 : 0;
-      audio.engineGain.gain.setTargetAtTime(target, audio.ctx.currentTime, 0.08);
-      const freq = 52 + (speedKmh / 300) * 165;
-      audio.engine.frequency.setTargetAtTime(freq, audio.ctx.currentTime, 0.08);
-      audio.engine2.frequency.setTargetAtTime(freq * 1.007, audio.ctx.currentTime, 0.08);
-      audio.filter.frequency.setTargetAtTime(500 + speedKmh * 4, audio.ctx.currentTime, 0.1);
-      audio.skidGain.gain.setTargetAtTime(skidding ? 0.12 : 0, audio.ctx.currentTime, 0.05);
-    },
-    count(final) {
-      ensure();
-      beep(final ? 880 : 440, 0, final ? 0.5 : 0.18, 0.25);
-    },
-    boost() {
-      ensure();
-      if (!audio.ctx) return;
-      const osc = audio.ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(220, audio.ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(880, audio.ctx.currentTime + 0.35);
-      const gain = audio.ctx.createGain();
-      gain.gain.setValueAtTime(0.16, audio.ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, audio.ctx.currentTime + 0.4);
-      osc.connect(gain);
-      gain.connect(audio.ctx.destination);
-      osc.start();
-      osc.stop(audio.ctx.currentTime + 0.45);
-    },
-    finish() {
-      ensure();
-      [523, 659, 784, 1047].forEach((f, i) => beep(f, i * 0.13, 0.35, 0.22));
-    },
-  };
+  beep(freq, dur, when = 0) {
+    if (!this.started || !this.ctx) return;
+    const t0 = this.ctx.currentTime + when;
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.value = freq;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.22, t0);
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    osc.connect(g);
+    g.connect(this.master);
+    osc.start(t0);
+    osc.stop(t0 + dur + 0.02);
+  }
+
+  countdownBeep(final) {
+    this.beep(final ? 880 : 440, final ? 0.5 : 0.18);
+  }
+
+  // Two-note chime when the player completes a lap.
+  chime() {
+    this.beep(660, 0.16);
+    this.beep(990, 0.22, 0.12);
+  }
+
+  fanfare() {
+    [523, 659, 784, 1047].forEach((f, i) => this.beep(f, 0.34, i * 0.13));
+  }
+
+  setMuted(m) {
+    this.muted = m;
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(m ? 0 : 0.5, this.ctx.currentTime, 0.05);
+    }
+  }
 }

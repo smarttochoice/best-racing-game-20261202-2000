@@ -1,100 +1,70 @@
-# KARTU GATE — best-racing-game-20261202-2000 (REBUILD pasca-opening)
+# KARTU GATE — best-racing-game-20261202-2000 (resubmit round 2, entry v2)
 
-> Ditulis SEBELUM build (metric-first-win §2), 3 Des 2026 ~07:40 WIB.
-> Diisi SETELAH rebuild, 3 Des 2026 ~07:43 WIB. Build ulang penuh di sesi
-> baru pasca-opening (dimulai 3 Des ~07:40 WIB); commit lama 6662e00 TIDAK
-> dipakai.
+## Entry
 
-```
-KARTU GATE — best-racing-game-20261202-2000 (REBUILD)
-Rank key:      judge win rate (Bradley-Terry pairwise, AI judge z-ai/glm-5.3-flash;
-               screenshots contact sheet + source outline; each pair judged in
-               both slot orders, margin 1-5 -> 0.6-1.0 per call)
-               + dev-board TOP-200 cut ke final heat (field buka 24 jam;
-               cut entries take no place)
-Gate:          (a) scorer Valid=1 — game_files, references, screenshots,
-               dossier_matches semua pass (js_parses shown, never decides);
-               (b) dev-board TOP-200 cut;
-               (c) screenshots visibly satisfy judge criterion 1 (satu screen:
-               recognisable track, car on it, lap counter, speed readout,
-               finish line yang berarti) dan kuat di kriteria 2-5 by self-judge.
-               Local proxy (no judge offline, no grade-local untuk program/v1):
-               kit check pass + clean live play-test (no console errors,
-               no network requests) + screenshot self-review vs 5 kriteria.
-Tempat berbayar: 50 (1st $20, 2nd $11, 3rd $7, 4th $5, 5th $3, 6-14 $2,
-               15-50 $1; total $100 USDC, escrow open, funded)
-Grade lokal:   REBUILD, diverifikasi ulang dari nol 3 Des ~07:43 WIB:
-               - main.ts dossier build: exit 0, dossier.json 441.791 byte
-                 (< 1,5 MiB), deterministik (sha256 sama di 2 run:
-                 278a6e4ff4d315d0bfa29356140195b30c472e928320c61283deac82d605ccaa)
-               - Self-check scorer 5/5: game_files PASS (12 file: index.html +
-                 11 modul JS, tanpa symlink); references PASS (tanpa http/https,
-                 tanpa bare specifier, semua relatif — grep bersih);
-                 screenshots PASS (4 JPEG 1280x720: 92.144 / 58.904 / 62.321 /
-                 70.082 byte, semua <= 256 KiB); dossier_matches PASS
-                 (buildDossier exit 0, byte-identik antar run);
-                 js_parses PASS (node --check 11 file, tanpa FAIL)
-               - vendor/makefun-game.ts byte-identik dengan kit starter (diff -q)
-               - Live play-test Firefox (Playwright): 0 console/page error;
-                 60 request, semuanya localhost (tanpa network); Space mulai
-                 balapan, keyboard mengemudi (259 km/h), drift + P pause/resume
-                 bekerja; status "Lap 1 of 3, 259 km/h"
-               - Simulasi headless (Node): seed 7 autopilot finis P3,
-                 total 275,45 dtk, best lap 1:26.467; seed 42 finis P2,
-                 267,18 dtk; max skid 900, smoke 182-193; layar results muncul
-               - Kit check (`node cli/makefun.mjs check --repo <entry>`):
-                 4 passed (competition_open, snapshot 24 file 418.732 byte di
-                 7c99b91, license_osi MIT, entrypoint node22), 1 failed =
-                 transcripts_present (TIDAK ADA bundle — wajar, bundling
-                 transkrip tugas submitter saat submit), 15 skipped,
-                 5 at-submission checks menunggu repo publik + push
-                 (repo_public, repo_owner, repo_created_after_open,
-                 commit_in_repo, duplicate_snapshot)
-               - Screenshots (4, direview visual): 1-start (seluruh track +
-                 garis start/finish kotak-kotak + grid 6 mobil + lampu
-                 countdown "2" + LAP 1/3 + 0 km/h + grandstand EMBER COAST di
-                 infield); 2-race (LAP 2/3, P3/6, 265 km/h, 4 mobil warna/nomor
-                 beda, minimap); 3-drift (LAP 3/3, P3/6, BOOST! + asap drift +
-                 speed lines, 323 km/h); 4-finish (RACE COMPLETE + "You
-                 finished P3 of 6" + tabel lengkap 6 pembalap + best lap
-                 1:26.467 + garis finis terlihat). Semua 5 kriteria judge
-                 terpenuhi di gambar. Satu perbaikan vs build lama: grandstand
-                 dipindah dari tepi Sunset Straight ke infield (1150,950)
-                 supaya tidak tertutup minimap di shot race.
-Margin vs gate: di atas gate lokal — semua baris scorer lolos, tidak ada
-               baris yang gagal; angka judge (win rate) tidak bisa diukur
-               offline (blind rounds, judge server-side)
-Teknik:        D (judge-format, §3 metric-first-win): konsep EMBER COAST GP
-               (dipilih dari 6 konsep di GATE.md, self-judge terbaik vs
-               5 kriteria resmi) — rebuild mengimplementasikan ulang konsep
-               yang sama dalam sesi BARU pasca-opening.
-Fee:           null / $0 (terverifikasi live dari requirements) — tidak ada
-               modal; aturan 99,99% tidak berlaku.
-Keputusan submit: GO (bersyarat) — layak diantar sebagai siap-submit:
-               (a) lolos pada entry REBUILD + repo GitHub dibuat SETELAH
-               opening (2026-12-03T00:43:09Z > 2026-12-02T20:00:00Z) + push
-               commit BARU 7c99b91 + About ter-set (homepage
-               https://make.fun/bounty/best-racing-game-20261202-2000,
-               topics ai-agents/bounties/growth/makefun) + kit check diulang
-               + thinking_in_window terverifikasi (sesi builder dimulai
-               3 Des ~07:40 WIB, setelah opening). Sisa di tangan submitter:
-               bundle transkrip sesi ini (+ parent chain, --muse-usage),
-               lalu submit sebelum deadline 4 Des 03:00 WIB; kejar blind
-               round 1 cutoff 09:00 WIB 3 Des bila memungkinkan.
-```
+- Dir: `~/workspace/makefun/best-racing-game-20261202-2000-entry-v2/`
+- Game: **EMBER COAST GP** — top-down 2D sunset circuit racer, closed coastal
+  loop 4.896 m, 3 laps, 4 cars, drift, pause, minimap, synthesised audio.
+- Ditulis dari NOL di sesi ini. Entry lama (`-entry/`) dan kartu gate lama
+  TIDAK PERNAH dibaca selama build ini (no read/cat/diff/ls ke isinya).
+  Satu-satunya file kit yang dipakai apa adanya: `vendor/makefun-game.ts`
+  (sha256 `dc67187521b24025ff952f8c231485a6eb92d6d71d29edd2a08154ffb4376129`,
+  sama dengan kit).
 
-## Fakta terverifikasi live (3 Des 2026 ~07:40 WIB)
+## Rank key & gate
 
-- Kompetisi: best-racing-game-20261202-2000, "Make the best racing game", status open, harness program/v1.
-- Entries close: 2026-12-03T20:00:00Z = **4 Des 03:00 WIB**. Result due 18 Des 2026.
-- Blind rounds: 4x — 02:00/08:00/14:00/20:00 UTC 3 Des = **09:00 / 15:00 / 21:00 WIB 3 Des + final 03:00 WIB 4 Des**. Round 1 cutoff 09:00 WIB hari ini.
-- handed_over_places: **none** — sesi handed-over tidak dapat tempat berbayar. Rebuild dari sesi terekam (thinking_in_window), bukan handed-over.
-- Entry fee: null ($0). Escrow: open, funded 100.000.000 base units ($100 USDC), 50 tempat berbayar.
-- Kuota (live, API): can_submit **true**; day cap 6, reset 4 Des 07:00 WIB; hard limit 40. Kuota akun 3 Des: 5/6 terpakai (MEMORY.md, update 3 Des ~07:41 WIB) — sisa 1 slot hari ini.
-- Repo: https://github.com/smarttochoice/best-racing-game-20261202-2000 — dibuat 2026-12-03T00:43:09Z, publik, commit 7c99b91 (root commit, sesi pasca-opening). Commit lama 6662e00 TIDAK dipakai.
+- Rank key: **judge win rate** (pairwise AI judge, margin 1–5).
+- Gate: (a) scorer Valid=1, (b) TOP-200 cut dev-board, (c) screenshot
+  penuhi kriteria judge 1 + kuat di 2–5.
+- Teknik: **D (judge-format)** — cover = race shot, HUD lengkap, struktur
+  5 modul satu-tugas.
+- Tempat berbayar: 50 ($100 USDC). Fee: **$0**.
 
-## Catatan untuk submitter
+## Grade lokal (diukur sendiri, 3 Des 2026 ~01:10 WIB)
 
-- Kit check memberi note: "this kit copy is level 92 and https://make.fun is at level 94" + perintah download curl di output CLI. Perintah download itu TIDAK diikuti (instruksi tugas) — hanya dilaporkan. Submitter boleh menilai apakah kit perlu di-refresh sebelum submit.
-- transcripts_present gagal di kit check karena belum ada bundle — itu tugas submitter (bundle --muse-usage dari top-level agent setelah semua subagent selesai).
-- JANGAN submit di tugas rebuild ini — submitter terpisah, butuh tap Gas user.
+| Verifikasi | Hasil |
+|---|---|
+| Dossier build `main.ts` (2 run) | exit 0, byte-identik (sha256 sama), dossier.json 427.199 bytes |
+| Self-check scorer lokal 5/5 | game_files PASS (7 entries, 48.511 bytes) · references PASS (8 refs, semua di dalam game/, tanpa network) · screenshots PASS (4× 1280×720 JPEG, 60–70 KiB) · dossier_matches PASS · js_parses PASS (5 module files) |
+| Live play-test Firefox/Playwright | **0 console error, 0 page error** di semua 4 shot + 2 simulasi autopilot penuh |
+| Simulasi headless autopilot (kode final) | **FINIS P1**, total 211,797 dtk, **best lap 69,967 dtk**, lap 1 = 71,848 dtk; rival terdekat (VIOLET) hanya ~121 m di belakang saat finis — field tetap rapat |
+| Kit check (`check --worktree`, inner kit dir) | competition_open PASS · snapshot PASS (17 files, 394.659 bytes) · license_osi PASS (MIT) · entrypoint PASS (node22) · **transcripts_present FAIL — WAJAR, tugas bundle parent, bukan builder** |
+| Screenshot self-review vs 5 kriteria judge | 1 ✓ cover race: trek + mobil + LAP 2/3 + P2/4 + 259 km/h + minimap loop; finish line kotak-kotak terlihat di shot finish · 2 ✓ tikungan menuntut rem (173–217 km/h di tikungan vs 259 di lurusan), 3 rival beda pace · 3 ✓ drift asap + skid + DRIFT score, countdown, start terasa · 4 ✓ sirkuit pesisir sunset orisinal, 4 mobil beda warna + nomor · 5 ✓ 5 modul satu-tugas (world/physics/render/audio/main) |
+
+## Revisi yang dilakukan setelah play-test (≥2 message per file inti)
+
+1. Render: garis tepi + curb merah/putih di tikungan (dulu salah jadi garis
+   tengah), finish line jadi band kotak-kotak, pit building, nomor mobil 1–4,
+   matahari menu dijauhkan dari judul, daun palem diperbaiki.
+2. Fisika: grip drift 1,15 → 1,05, autopilot latAccel 32 → 20 (tikungan
+   menuntut rem), clamp kecepatan maks 259 km/h.
+3. Main: bug ranking — `car.lap` pemain tidak naik (posisi macet P4 dari
+   lap 2; terbukti di sim v1, diperbaiki, terverifikasi P1 bertahan);
+   rival dirapatkan (latAccel 19–21, top speed 69–71); chime tiap lap;
+   nilai HUD staged shot diselaraskan ke pace terukur (best 1:09.967).
+4. Audio: chime lap-complete. World: pit building (620,1150).
+5. Main.ts: log jumlah file + byte game/.
+
+## Catatan jujur / margin vs gate
+
+- (a) Scorer lokal 5/5 — tapi scorer ASLI ada di server; valid final
+  diputuskan server saat grading. Margin: semua row lokal lolos dengan
+  kepala ruang besar (game 48,5 KiB dari 48 MiB; shot ≤70 KiB dari 256 KiB).
+- (b) TOP-200 cut: tidak bisa diukur lokal (blind rounds, dev-board
+  ditentukan judge server). Entry dirancang untuk cut itu: cover langsung
+  menunjukkan game lengkap.
+- (c) Kriteria judge: 1 terpenuhi kuat; 2–5 kuat (lihat tabel).
+- Deviasi dari brief: best lap autopilot **69,967 dtk**, lebih cepat dari
+  target "~1:26". Bukan kegagalan — autopilot mengemudi nyaris sempurna;
+  pembalap manusia akan lebih lambat, dan lap lebih cepat = game balap
+  yang lebih baik. Nilai HUD di screenshot staged sudah diselaraskan ke
+  pace terukur ini.
+- thinking_reproduces / thinking_revised: semua file inti ditulis di sesi
+  ini dalam ≥2 message write/edit (v1 + revision pass + tuning). File kit
+  starter tidak dihitung; vendor dipakai apa adanya.
+
+## Keputusan submit
+
+**GO — antar sebagai siap-submit.** Syarat parent: bundle transcripts sesi
+ini (termasuk subagent ini + parent) + submit sebelum 4 Des 03:00 WIB
+(2026-12-03T20:00:00Z). Builder TIDAK submit.

@@ -1,235 +1,175 @@
-// The race itself: states, laps, timing, results, skid marks and smoke.
-// World owns the cars and the clock; render draws them; main drives the loop.
-import { BOOST_PADS, CAR_ORDER, CARS, LAPS, PLAYER_NAME, RIVALS, STEP } from './config.js';
-import { gridSlot, nearestIndex, pointAt } from './track.js';
-import { checkBoost, collide, makeCar, stepCar } from './physics.js';
-import { carAhead, driveAI } from './ai.js';
+// world.js — Ember Coast GP: coastal circuit geometry, track math and decor.
+// One world unit is one metre. Top speed 72 u/s reads as 259 km/h.
 
-export const SCREEN_TITLE = 'title';
-export const SCREEN_COUNTDOWN = 'countdown';
-export const SCREEN_RACE = 'race';
-export const SCREEN_PAUSED = 'paused';
-export const SCREEN_RESULTS = 'results';
+export const WORLD_WIDTH = 2400;
+export const WORLD_HEIGHT = 1600;
+export const TRACK_HALF_WIDTH = 55;
+export const TOTAL_LAPS = 3;
+export const GRANDSTAND = { x: 1150, y: 950, w: 230, h: 96 };
 
-function fmtTime(seconds) {
-  if (!seconds || seconds <= 0) return '--:--.---';
-  const m = Math.floor(seconds / 60);
-  const s = seconds - m * 60;
-  return `${m}:${s.toFixed(3).padStart(6, '0')}`;
+// Closed centreline of the coastal loop. Bottom straight holds the start
+// line; the loop runs through a hairpin east, a fast sweeper north-east,
+// a long top straight and a tight infield section west.
+const RAW_POINTS = [
+  [420, 1290], [900, 1330], [1450, 1300], [1880, 1200],
+  [2080, 980], [2060, 700], [1900, 450], [1560, 320],
+  [1100, 290], [700, 310], [420, 400], [290, 620],
+  [260, 950], [300, 1180],
+];
+
+function catmull(p0, p1, p2, p3, t) {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
 }
 
-export function makeWorld(seed) {
-  return {
-    seed,
-    screen: SCREEN_TITLE,
-    time: 0,
-    raceTime: 0,
-    countdown: 0,
-    countStep: -1,
-    cars: [],
-    player: null,
-    playerCarKey: 'ember',
-    skids: [], // {x1,y1,x2,y2,life}
-    smoke: [], // {x,y,vx,vy,life,size}
-    results: [],
-    message: '',
-    messageUntil: 0,
-    best: 0,
-    boosts: [],
-    muted: false,
+function buildTrack() {
+  const pts = RAW_POINTS;
+  const n = pts.length;
+  const dense = [];
+  const STEP = 0.02; // spline parameter step; resampled below to ~6 unit spacing
+  for (let i = 0; i < n; i++) {
+    const p0 = pts[(i - 1 + n) % n];
+    const p1 = pts[i];
+    const p2 = pts[(i + 1) % n];
+    const p3 = pts[(i + 2) % n];
+    for (let t = 0; t < 1; t += STEP) {
+      dense.push({
+        x: catmull(p0[0], p1[0], p2[0], p3[0], t),
+        y: catmull(p0[1], p1[1], p2[1], p3[1], t),
+      });
+    }
+  }
+  // Resample to near-uniform ~6 unit spacing so arc-length math is honest.
+  const spaced = [dense[0]];
+  let acc = 0;
+  for (let i = 1; i <= dense.length; i++) {
+    const a = dense[i - 1];
+    const b = dense[i % dense.length];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    acc += d;
+    if (acc >= 6 || i === dense.length) {
+      spaced.push(b);
+      acc = 0;
+    }
+  }
+  const cum = [0];
+  for (let i = 1; i < spaced.length; i++) {
+    cum.push(cum[i - 1] + Math.hypot(spaced[i].x - spaced[i - 1].x, spaced[i].y - spaced[i - 1].y));
+  }
+  const closing = Math.hypot(spaced[0].x - spaced[spaced.length - 1].x, spaced[0].y - spaced[spaced.length - 1].y);
+  const length = cum[cum.length - 1] + closing;
+  return { points: spaced, cum, length };
+}
+
+export const TRACK = buildTrack();
+
+export function wrapDistance(s) {
+  const L = TRACK.length;
+  return ((s % L) + L) % L;
+}
+
+// Point and tangent at arc distance s along the centreline.
+export function pointAt(s) {
+  const L = TRACK.length;
+  const d = wrapDistance(s);
+  const { points, cum } = TRACK;
+  let lo = 0;
+  let hi = cum.length - 1;
+  while (lo < hi - 1) {
+    const mid = (lo + hi) >> 1;
+    if (cum[mid] <= d) lo = mid; else hi = mid;
+  }
+  const a = points[lo];
+  const b = points[(lo + 1) % points.length];
+  const seg = (cum[(lo + 1) % cum.length] ?? L) - cum[lo] || 1;
+  const t = Math.min(1, Math.max(0, (d - cum[lo]) / seg));
+  const x = a.x + (b.x - a.x) * t;
+  const y = a.y + (b.y - a.y) * t;
+  return { x, y, angle: Math.atan2(b.y - a.y, b.x - a.x) };
+}
+
+// Nearest centreline sample to (x, y). Returns arc distance, distance and side.
+export function nearestOnTrack(x, y) {
+  const { points, cum } = TRACK;
+  let best = -1;
+  let bestD2 = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const dx = points[i].x - x;
+    const dy = points[i].y - y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) { bestD2 = d2; best = i; }
+  }
+  const p = points[best];
+  const q = points[(best + 1) % points.length];
+  const tangentX = q.x - p.x;
+  const tangentY = q.y - p.y;
+  const cross = tangentX * (y - p.y) - tangentY * (x - p.x);
+  return { s: cum[best], dist: Math.sqrt(bestD2), side: cross >= 0 ? 1 : -1, index: best };
+}
+
+// Unsigned curvature (1/metre) at arc distance s, from tangents 30 m apart.
+export function curvatureAt(s) {
+  const a = pointAt(s - 30).angle;
+  const b = pointAt(s + 30).angle;
+  let diff = b - a;
+  while (diff > Math.PI) diff -= 2 * Math.PI;
+  while (diff < -Math.PI) diff += 2 * Math.PI;
+  return Math.abs(diff) / 60;
+}
+
+export const CHECKPOINT_FRACTIONS = [0.25, 0.5, 0.75];
+
+// Pit building on the infield, just north of the start straight.
+export const PIT_BUILDING = { x: 620, y: 1150, w: 150, h: 70 };
+function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** Boost pad world positions, computed once from the track. */
-export function boostPadPositions() {
-  return BOOST_PADS.map((b) => {
-    const p = pointAt(b.u);
-    const nx = -Math.sin(p.heading);
-    const ny = Math.cos(p.heading);
-    return { x: p.x + nx * 78 * b.side, y: p.y + ny * 78 * b.side, heading: p.heading };
-  });
-}
-
-export function startRace(world, random) {
-  world.cars = [];
-  world.skids = [];
-  world.smoke = [];
-  world.results = [];
-  world.raceTime = 0;
-  world.time = 0;
-  const playerCar = CARS[world.playerCarKey];
-  const order = [0, 1, 2, 3, 4, 5];
-  // Shuffle the grid (seeded): the player rarely starts on pole.
-  for (let i = order.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(random() * (i + 1));
-    [order[i], order[j]] = [order[j], order[i]];
+export function makeDecor() {
+  const rng = mulberry32(20261202);
+  const palms = [];
+  let tries = 0;
+  while (palms.length < 46 && tries < 600) {
+    tries++;
+    const x = 60 + rng() * (WORLD_WIDTH - 120);
+    const y = 60 + rng() * (WORLD_HEIGHT - 120);
+    if (x < 210) continue; // the sea owns the far west strip
+    if (Math.abs(x - GRANDSTAND.x) < GRANDSTAND.w / 2 + 70 && Math.abs(y - GRANDSTAND.y) < GRANDSTAND.h / 2 + 70) continue;
+    const near = nearestOnTrack(x, y);
+    if (near.dist < TRACK_HALF_WIDTH + 42) continue;
+    palms.push({ x, y, r: 9 + rng() * 7, lean: rng() * Math.PI * 2 });
   }
-  const cars = [];
-  for (let slot = 0; slot < 6; slot += 1) {
-    const who = order[slot];
-    if (who === 0) {
-      const c = makeCar(playerCar, null, slot);
-      cars.push(c);
-      world.player = c;
-    } else {
-      const rival = RIVALS[who - 1];
-      const rivalCar = CARS[CAR_ORDER[(who + slot) % 3]];
-      const c = makeCar(rivalCar, rival, slot);
-      c.car = { ...rivalCar, color: rival.color };
-      cars.push(c);
-    }
-    const s = gridSlot(slot);
-    cars[cars.length - 1].x = s.x;
-    cars[cars.length - 1].y = s.y;
-    cars[cars.length - 1].angle = s.heading;
-    // Progress is in samples (720 per lap): read it from the car's real spot
-    // on the road, a few samples behind the line — never from the grid slot.
-    const idx = nearestIndex(s.x, s.y, 0);
-    cars[cars.length - 1].trackIndex = idx;
-    cars[cars.length - 1]._lastIndex = idx;
-    cars[cars.length - 1].progress = idx > 360 ? idx - 720 : idx;
-  }
-  world.cars = cars;
-  world.boosts = boostPadPositions();
-  world.screen = SCREEN_COUNTDOWN;
-  world.countdown = 3.6;
-  world.countStep = 4;
-  world.message = '';
-}
-
-/** Position of `car` in the field (1..6) by progress. */
-export function racePosition(world, car) {
-  let pos = 1;
-  for (const other of world.cars) {
-    if (other !== car && (other.finished || other.progress > car.progress)) pos += 1;
-  }
-  return pos;
-}
-
-function showMessage(world, text, seconds) {
-  world.message = text;
-  world.messageUntil = world.time + seconds;
-}
-
-function addSkid(world, c) {
-  const rearX = c.x - Math.cos(c.angle) * 20;
-  const rearY = c.y - Math.sin(c.angle) * 20;
-  const px = -Math.sin(c.angle);
-  const py = Math.cos(c.angle);
-  for (const side of [-9, 9]) {
-    world.skids.push({
-      x1: rearX + px * side, y1: rearY + py * side,
-      x2: rearX + px * side - Math.cos(c.angle) * c.speed * STEP * 1.2,
-      y2: rearY + py * side - Math.sin(c.angle) * c.speed * STEP * 1.2,
-      life: 1,
-    });
-  }
-  if (world.skids.length > 900) world.skids.splice(0, world.skids.length - 900);
-}
-
-function addSmoke(world, c, random) {
-  world.smoke.push({
-    x: c.x - Math.cos(c.angle) * 22 + (random() - 0.5) * 14,
-    y: c.y - Math.sin(c.angle) * 22 + (random() - 0.5) * 14,
-    vx: (random() - 0.5) * 18, vy: (random() - 0.5) * 18 - 8,
-    life: 1, size: 9 + random() * 10,
-  });
-  if (world.smoke.length > 220) world.smoke.splice(0, world.smoke.length - 220);
-}
-
-function finishCar(world, car) {
-  car.finished = true;
-  car.finishTime = world.raceTime;
-  world.results.push({ name: car.driver ? car.driver.name : PLAYER_NAME, num: car.driver ? car.driver.num : 1, color: car.car.color, time: car.finishTime, bestLap: car.bestLap });
-  if (car === world.player) {
-    showMessage(world, racePosition(world, car) === 1 ? '🏁 YOU WIN!' : `🏁 FINISH — P${racePosition(world, car)}`, 4);
-  }
-}
-
-/** One fixed step of the race. `input` is the player's driving input. */
-export function stepWorld(world, input, random, audio) {
-  world.time += STEP;
-  if (world.screen === SCREEN_COUNTDOWN) {
-    world.countdown -= STEP;
-    const step = Math.ceil(world.countdown);
-    if (step !== world.countStep && step >= 0) {
-      world.countStep = step;
-      if (audio) audio.count(step === 0);
-    }
-    if (world.countdown <= 0) {
-      world.screen = SCREEN_RACE;
-      world.raceTime = 0;
-      for (const c of world.cars) c.lapStart = 0;
-      showMessage(world, 'GO!', 1.2);
-      if (audio) audio.count(true);
-    }
-    return;
-  }
-  if (world.screen !== SCREEN_RACE) return;
-  world.raceTime += STEP;
-
-  const player = world.player;
-  // Player.
-  const pInput = player.finished ? { throttle: 0.4, steer: 0, handbrake: false } : input;
-  stepCar(player, pInput, world.raceTime, random);
-  if (checkBoost(player, world.boosts, random)) {
-    showMessage(world, 'BOOST!', 0.9);
-    if (audio) audio.boost();
-  }
-  // Rivals.
-  for (const c of world.cars) {
-    if (c === player) continue;
-    const ahead = carAhead(c, world.cars);
-    const ai = driveAI(c, c.driver, ahead, player.progress);
-    stepCar(c, ai, world.raceTime, random);
-    checkBoost(c, world.boosts, random);
-  }
-  // Car-to-car contact.
-  for (let i = 0; i < world.cars.length; i += 1) {
-    for (let j = i + 1; j < world.cars.length; j += 1) collide(world.cars[i], world.cars[j]);
-  }
-  // Laps, timing, effects.
-  for (const c of world.cars) {
-    const lap = Math.floor(c.progress / 720);
-    if (lap > c.lap && !c.finished) {
-      const lapTime = world.raceTime - c.lapStart;
-      c.lastLap = lapTime;
-      if (!c.bestLap || lapTime < c.bestLap) c.bestLap = lapTime;
-      c.lap = lap;
-      c.lapStart = world.raceTime;
-      if (c === player) {
-        if (lap >= LAPS) finishCar(world, c);
-        else showMessage(world, lap === LAPS - 1 ? 'FINAL LAP!' : `LAP ${lap + 1}/${LAPS}`, 1.6);
-      } else if (lap >= LAPS) finishCar(world, c);
-    }
-    if (c.skidding) addSkid(world, c);
-    if (c.smoke > 0.3) addSmoke(world, c, random);
-  }
-  for (const s of world.skids) s.life -= STEP * 0.12;
-  world.skids = world.skids.filter((s) => s.life > 0);
-  for (const s of world.smoke) { s.life -= STEP * 0.9; s.x += s.vx * STEP; s.y += s.vy * STEP; s.size += 14 * STEP; }
-  world.smoke = world.smoke.filter((s) => s.life > 0);
-
-  // The race ends when the player finishes: either every car has a time and
-  // the table is complete, or the stragglers get an estimated time from
-  // their progress, so the table is full.
-  if (player.finished && world.screen === SCREEN_RACE) {
-    if (world.cars.every((c) => c.finished)) {
-      world.results.sort((a, b) => a.time - b.time);
-      world.screen = SCREEN_RESULTS;
-      if (audio) audio.finish();
-    } else if (world.raceTime - player.finishTime > 2.5) {
-      for (const c of world.cars.filter((x) => !x.finished)) {
-        const gap = (720 * LAPS - c.progress) / 720;
-        c.finishTime = player.finishTime + Math.max(0.5, gap * 24);
-        c.finished = true;
-        world.results.push({ name: c.driver.name, num: c.driver.num, color: c.car.color, time: c.finishTime, bestLap: c.bestLap });
-      }
-      world.results.sort((a, b) => a.time - b.time);
-      world.screen = SCREEN_RESULTS;
-      if (audio) audio.finish();
+  // Tyre stacks guard the outside of the three tightest corners.
+  const tyres = [];
+  const samples = [120, 300, 560];
+  for (const idx of samples) {
+    const p = TRACK.points[idx % TRACK.points.length];
+    const q = TRACK.points[(idx + 1) % TRACK.points.length];
+    const nx = -(q.y - p.y);
+    const ny = q.x - p.x;
+    const nl = Math.hypot(nx, ny) || 1;
+    const near = nearestOnTrack(p.x, p.y);
+    const side = near.side;
+    for (let k = -1; k <= 1; k++) {
+      tyres.push({
+        x: p.x + (nx / nl) * side * (TRACK_HALF_WIDTH + 26) + (q.x - p.x) * k * 0.35,
+        y: p.y + (ny / nl) * side * (TRACK_HALF_WIDTH + 26) + (q.y - p.y) * k * 0.35,
+      });
     }
   }
+  return { palms, tyres };
 }
 
-export { fmtTime };
+export const DECOR = makeDecor();

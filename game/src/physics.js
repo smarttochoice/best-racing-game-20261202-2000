@@ -1,128 +1,162 @@
-// One car: arcade physics with a real drift model. Accelerate, brake and
-// reverse on the throttle; steering bites harder the faster you go until the
-// tyres give up, and then the car slides — skid marks, smoke and a held
-// slide, at the cost of speed. Grass drags, boost pads shove.
-import { KMH, ROAD_HALF, STEP } from './config.js';
-import { curvatureAhead, lateralOffset, nearestIndex, offTrack } from './track.js';
+// physics.js — Ember Coast GP car physics: acceleration, steering, drift,
+// off-track slowdown and wall scrapes, plus the pure-pursuit autopilot.
 
-export const CAR_LENGTH = 46;
-export const CAR_WIDTH = 24;
+import { TRACK, TRACK_HALF_WIDTH, pointAt, nearestOnTrack, curvatureAt, wrapDistance } from './world.js';
 
-/** A fresh car on the grid. `car` is a CARS entry, `driver` a RIVALS entry or null for the player. */
-export function makeCar(car, driver, slot) {
+export const MAX_SPEED = 72; // 72 m/s = 259 km/h
+export const KMH_PER_UNIT = 3.6;
+export const ACCEL = 16;
+export const BRAKE = 34;
+export const REVERSE_MAX = 20;
+export const OFFTRACK_MAX = 24;
+
+export function kmh(speed) {
+  return Math.abs(speed) * KMH_PER_UNIT;
+}
+
+export function clamp(v, lo, hi) {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+export function normAngle(a) {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+
+export function createCar(x, y, angle, color, name, isAI) {
   return {
-    car, driver,
-    x: 0, y: 0, angle: 0,
-    speed: 0, // world units / second along the heading
-    steer: 0, drift: 0, // 0..1, how sideways the car is sliding
-    off: false, boosting: 0, boostCooldown: 0,
-    trackIndex: 0, progress: 0, lap: 0, finished: false, finishTime: 0,
-    lapStart: 0, lastLap: 0, bestLap: 0,
-    skidding: false, smoke: 0,
+    x, y, angle,
+    vx: 0, vy: 0,
+    speed: 0,
+    color, name, isAI: !!isAI,
+    steer: 0,
+    drifting: false,
+    offTrack: false,
+    scraped: false,
+    driftScore: 0,
+    trackS: 0,
+    trackDist: 0,
+    lap: 1,
+    finished: false,
+    finishTime: null,
+    slip: 0,
   };
 }
 
-/**
- * Advance `c` one step. `input` is { throttle -1..1, steer -1..1, handbrake }.
- * Returns events: { boost } when a pad fires.
- */
-export function stepCar(c, input, time, random) {
-  const top = (c.car.top / KMH) * (c.boosting > 0 ? 1.22 : 1);
-  const accelRate = 150 * c.car.accel;
-  if (input.throttle > 0) c.speed += accelRate * input.throttle * STEP;
-  else if (input.throttle < 0) {
-    c.speed += (c.speed > 12 ? -260 : -110) * STEP; // brake, then reverse
-    if (c.speed < -55) c.speed = -55;
-  } else c.speed -= c.speed * 0.35 * STEP; // coast drag
-  if (c.speed > top) c.speed = top;
+// One physics step. input: { throttle 0..1, brake 0..1, steer -1..1, drift bool }
+export function stepCar(car, input, dt) {
+  const fx = Math.cos(car.angle);
+  const fy = Math.sin(car.angle);
+  // Forward speed along the car's nose.
+  let fSpeed = car.vx * fx + car.vy * fy;
+  // Lateral velocity (sideways slide).
+  let lx = car.vx - fx * fSpeed;
+  let ly = car.vy - fy * fSpeed;
 
-  // Steering: full lock at low speed, less at the top end; grip decides how
-  // much of the turn the tyres hold and how much becomes a slide.
-  const speedFactor = Math.min(1, Math.abs(c.speed) / 120);
-  const steerTarget = input.steer * (1.9 - 1.1 * speedFactor);
-  c.steer += (steerTarget - c.steer) * Math.min(1, 10 * STEP);
-  // Thresholds here are km/h: c.speed is world units/second, KMH converts.
-  const speedKmh = Math.abs(c.speed) * KMH;
-  const wantDrift = input.handbrake || (Math.abs(input.steer) > 0.85 && speedKmh > 150);
-  const driftTarget = wantDrift ? Math.min(1, c.car.drift * (0.55 + 0.45 * speedFactor)) : 0;
-  c.drift += (driftTarget - c.drift) * Math.min(1, (wantDrift ? 6 : 4) * STEP);
-  const grip = c.car.grip * (1 - 0.55 * c.drift);
-  c.angle += c.steer * grip * (c.speed / 95) * STEP * (c.speed < 0 ? -1 : 1);
-  c.skidding = c.drift > 0.35 && speedKmh > 90;
+  const near = nearestOnTrack(car.x, car.y);
+  car.trackS = near.s;
+  car.trackDist = near.dist;
+  car.offTrack = near.dist > TRACK_HALF_WIDTH;
 
-  // Move: mostly along the heading, with a sideways slide while drifting.
-  const slide = c.drift * 0.45 * Math.sign(c.steer || 1);
-  const vx = Math.cos(c.angle) * c.speed - Math.sin(c.angle) * c.speed * slide;
-  const vy = Math.sin(c.angle) * c.speed + Math.cos(c.angle) * c.speed * slide;
-  c.x += vx * STEP;
-  c.y += vy * STEP;
+  // Steering authority fades as speed rises so the car stays drivable flat out.
+  const speedAbs = Math.abs(fSpeed);
+  const steerAuthority = 2.7 * (1 - 0.42 * clamp(speedAbs / MAX_SPEED, 0, 1));
+  car.steer = input.steer;
+  car.angle += input.steer * steerAuthority * dt * clamp(fSpeed / 14, -1, 1);
 
-  // Off the asphalt: grass and sand drag hard and kick up dust.
-  c.trackIndex = nearestIndex(c.x, c.y, c.trackIndex);
-  c.off = offTrack(c.x, c.y, c.trackIndex);
-  if (c.off && c.speed > 40) {
-    c.speed -= c.speed * 1.4 * STEP;
-    c.smoke = Math.min(1, c.smoke + 0.2);
+  // Recompute forward after the turn.
+  const nfx = Math.cos(car.angle);
+  const nfy = Math.sin(car.angle);
+  fSpeed = car.vx * nfx + car.vy * nfy;
+
+  // Engine / brake / reverse.
+  const accelScale = car.offTrack ? 0.45 : 1;
+  if (input.throttle > 0) {
+    const cap = car.offTrack ? OFFTRACK_MAX : MAX_SPEED;
+    if (fSpeed < cap) fSpeed += ACCEL * accelScale * input.throttle * dt;
   }
-  if (c.skidding) c.smoke = Math.min(1, c.smoke + 0.25);
-  else c.smoke = Math.max(0, c.smoke - 0.1);
+  if (input.brake > 0) {
+    if (fSpeed > 0.5) fSpeed -= BRAKE * input.brake * dt;
+    else fSpeed -= ACCEL * 0.9 * input.brake * dt; // reverse
+    if (fSpeed < -REVERSE_MAX) fSpeed = -REVERSE_MAX;
+  }
+  // Drag and rolling resistance.
+  fSpeed *= Math.exp(-0.10 * dt);
+  if (!input.throttle && !input.brake) fSpeed *= Math.exp(-0.25 * dt);
+  // Turning towards the velocity vector can push the forward component
+  // past the cap; clamp it so the speedo never reads over 259 km/h.
+  if (fSpeed > MAX_SPEED) fSpeed = MAX_SPEED;
 
-  // Progress along the loop, unwrapped so laps count even at the line.
-  const n = 720;
-  let di = c.trackIndex - (c._lastIndex ?? c.trackIndex);
-  if (di > n / 2) di -= n;
-  if (di < -n / 2) di += n;
-  c._lastIndex = c.trackIndex;
-  c.progress += di;
-  if (c.boosting > 0) c.boosting -= STEP;
-  if (c.boostCooldown > 0) c.boostCooldown -= STEP;
-  return { boost: false };
-}
+  // Lateral grip: handbrake drift kills grip, sand halves it.
+  const wantDrift = input.drift && speedAbs > 18;
+  const grip = wantDrift ? 1.05 : car.offTrack ? 3.1 : 7.6;
+  const gripKeep = Math.exp(-grip * dt);
+  lx *= gripKeep;
+  ly *= gripKeep;
 
-/** Boost pad check: true once when the car crosses a pad's line. */
-export function checkBoost(c, pads, random) {
-  if (c.boostCooldown > 0 || c.boosting > 0) return false;
-  for (const pad of pads) {
-    const dx = c.x - pad.x;
-    const dy = c.y - pad.y;
-    if (dx * dx + dy * dy < 70 * 70) {
-      c.boosting = 1.4;
-      c.boostCooldown = 4;
-      c.speed = Math.min(c.speed * 1.25 + 40, (c.car.top / KMH) * 1.22);
-      return true;
+  // Slip angle: how sideways the car travels vs where it points.
+  const latSpeed = Math.hypot(lx, ly);
+  car.slip = speedAbs > 4 ? Math.atan2(latSpeed, Math.abs(fSpeed)) : 0;
+  car.drifting = wantDrift && car.slip > 0.16 && speedAbs > 20;
+  if (car.drifting) car.driftScore += latSpeed * dt * 2.2;
+
+  car.vx = nfx * fSpeed + lx;
+  car.vy = nfy * fSpeed + ly;
+  car.x += car.vx * dt;
+  car.y += car.vy * dt;
+  car.speed = fSpeed;
+
+  // Track walls: clamp to the asphalt edge, kill outward velocity, scrape.
+  const after = nearestOnTrack(car.x, car.y);
+  car.trackS = after.s;
+  car.trackDist = after.dist;
+  car.scraped = false;
+  const edge = TRACK_HALF_WIDTH + 16;
+  if (after.dist > edge) {
+    const p = TRACK.points[after.index];
+    const q = TRACK.points[(after.index + 1) % TRACK.points.length];
+    let nx = -(q.y - p.y);
+    let ny = q.x - p.x;
+    const nl = Math.hypot(nx, ny) || 1;
+    nx /= nl; ny /= nl;
+    if (after.side < 0) { nx = -nx; ny = -ny; }
+    const centre = pointAt(after.s);
+    car.x = centre.x + nx * edge;
+    car.y = centre.y + ny * edge;
+    // Remove the outward velocity component.
+    const outward = car.vx * nx + car.vy * ny;
+    if (outward > 0) {
+      car.vx -= nx * outward * 1.35;
+      car.vy -= ny * outward * 1.35;
     }
+    car.speed *= 0.985;
+    car.scraped = true;
   }
-  return false;
+  return car;
 }
 
-/** Push two overlapping cars apart and trade a little speed. */
-export function collide(a, b) {
-  let dx = b.x - a.x;
-  let dy = b.y - a.y;
-  let d = Math.hypot(dx, dy);
-  const min = 46;
-  if (d >= min) return;
-  if (d === 0) { // exactly on top of each other: split along a's heading
-    dx = Math.cos(a.angle);
-    dy = Math.sin(a.angle);
-    d = 1;
+// Pure-pursuit autopilot: chase a lookahead point, brake for curvature.
+export function autopilotInput(car, opts = {}) {
+  const latAccel = opts.latAccel ?? 32;
+  const maxSpeed = opts.maxSpeed ?? MAX_SPEED;
+  const s = car.trackS;
+  const look = 34 + Math.abs(car.speed) * 1.05;
+  const tp = pointAt(s + look);
+  const diff = normAngle(Math.atan2(tp.y - car.y, tp.x - car.x) - car.angle);
+  const steer = clamp(diff * 2.4, -1, 1);
+  let target = maxSpeed;
+  for (const ahead of [30, 80, 170, 300]) {
+    const k = curvatureAt(s + ahead);
+    if (k > 0.0004) target = Math.min(target, Math.sqrt(latAccel / k));
   }
-  const push = min - d;
-  const nx = dx / d;
-  const ny = dy / d;
-  a.x -= nx * push; a.y -= ny * push;
-  b.x += nx * push; b.y += ny * push;
-  const avg = (a.speed + b.speed) / 2;
-  a.speed = avg * 0.94;
-  b.speed = avg * 0.94;
+  const throttle = car.speed < target ? 1 : 0;
+  const brake = car.speed > target + 4 ? 1 : 0;
+  return { throttle, brake, steer, drift: false };
 }
 
-/** How sharply the road turns ahead of the car — the AI's braking cue. */
-export function roadAhead(c, metres) {
-  return curvatureAhead(c.trackIndex, metres);
+export function trackLength() {
+  return TRACK.length;
 }
 
-/** Lateral offset from the centreline, for AI line-keeping. */
-export function offsetFromLine(c) {
-  return lateralOffset(c.x, c.y, c.trackIndex);
-}
+export { wrapDistance };

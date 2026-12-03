@@ -1,18 +1,18 @@
-// A tiny static server for game/ (Node 22, standard library only), so the
-// entry can be played locally without a build step: `node serve.ts` serves
-// game/ on http://localhost:8080. Development convenience only.
-import { createReadStream } from 'node:fs';
+// serve.ts — Ember Coast GP local static server (Node 22, stdlib only).
+// Serves game/ at http://localhost:8080 for play-testing and screenshots.
+
 import { createServer } from 'node:http';
-import { extname, join, normalize, resolve, sep } from 'node:path';
+import { readFileSync, existsSync, statSync } from 'node:fs';
+import { join, dirname, extname, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const portIndex = process.argv.indexOf('--port');
-const port = portIndex === -1 ? 8080 : Number(process.argv[portIndex + 1]) || 8080;
+const root = join(dirname(fileURLToPath(import.meta.url)), 'game');
+const port = Number(process.argv[2] ?? 8080);
 
-const MIME = {
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
@@ -20,23 +20,19 @@ const MIME = {
   '.jpeg': 'image/jpeg',
 };
 
-createServer((request, response) => {
-  const url = new URL(request.url ?? '/', 'http://localhost');
-  let path = normalize(join(root, decodeURIComponent(url.pathname)));
-  if (!path.startsWith(root + sep) && path !== root) {
-    response.writeHead(403);
-    response.end('forbidden');
+const server = createServer((req, res) => {
+  const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+  const rel = normalize(urlPath === '/' ? 'index.html' : urlPath.replace(/^\/+/, ''));
+  const file = join(root, rel);
+  if (!file.startsWith(root) || !existsSync(file) || !statSync(file).isFile()) {
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('not found\n');
     return;
   }
-  if (path === root || path.endsWith(sep)) path = join(path, 'index.html');
-  createReadStream(path)
-    .on('error', (e) => {
-      console.error('serve error:', (e as Error).message);
-      if (!response.headersSent) response.writeHead(404);
-      response.end('not found');
-    })
-    .on('open', () => {
-      response.writeHead(200, { 'content-type': MIME[extname(path)] ?? 'application/octet-stream' });
-    })
-    .pipe(response);
-}).listen(port, () => console.log(`Ember Coast GP at http://localhost:${port}`));
+  res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' });
+  res.end(readFileSync(file));
+});
+
+server.listen(port, () => {
+  console.log(`ember-coast-gp: serving game/ at http://localhost:${port}/`);
+});
